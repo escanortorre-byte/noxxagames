@@ -712,19 +712,40 @@ async function loadOrders(){
 }
 function renderOrderCard(o){
  const statusClass=o.status==="paid"?"statusPaid":o.status==="delivered"?"statusDelivered":"statusPending";
- const statusText=o.status==="paid"?"PAGADO":o.status==="delivered"?"ENTREGADO":o.status==="pending_payment"?"PENDIENTE":"OTRO";
+ const statusText=o.status==="paid"?"PAGADO":o.status==="delivered"?"ENTREGADO":o.status==="delivery_processing"?"ENTREGA EN PROCESO":o.status==="pending_payment"?"PENDIENTE":"OTRO";
  const items=Array.isArray(o.items)?o.items:[];
  const itemText=items.map(i=>`${escapeHtml(i.name||"Juego")} · ${escapeHtml(i.platform||"")} · ${escapeHtml(i.license||"")} ×${Number(i.quantity)||1}`).join("<br>");
  const total=typeof o.total==="number"?money(o.total):escapeHtml(o.total||"Por confirmar");
  let actions="";
  if(o.status==="pending_payment")actions=`<button class="primary" onclick="confirmOrderPayment('${o.id}')">Confirmar pago recibido</button>`;
- if(o.status==="paid")actions=`<p class="muted">Pago verificado. La entrega por correo se habilitará cuando esté reforzada la protección contra envíos duplicados.</p>`;
+ if(o.status==="paid")actions=`<div style="width:100%;display:grid;gap:9px;margin-top:8px;padding:12px;border:1px solid #49305f;border-radius:12px;background:#100b18"><b>Preparar entrega por correo</b><label>Correo de la cuenta del juego</label><input type="email" id="delivery-email-${o.id}" placeholder="cuenta@ejemplo.com" autocomplete="off"><label>Contraseña de la cuenta</label><input type="password" id="delivery-password-${o.id}" placeholder="Contraseña" autocomplete="new-password"><label>Código 2FA o instrucciones (opcional)</label><input type="text" id="delivery-2fa-${o.id}" placeholder="Código o instrucciones" autocomplete="off"><p class="muted" style="margin:0">Estos datos se envían al comprador y no se guardan en el pedido. Evita incluir códigos temporales que caduquen antes de que el cliente pueda usarlos.</p><button class="primary" id="deliver-btn-${o.id}" onclick="sendOrderDelivery('${o.id}')">Enviar datos al correo del comprador</button></div>`;
+ if(o.status==="delivery_processing")actions=`<p class="muted">Entrega en proceso. No vuelvas a enviarla. Comprueba el correo y actualiza el estado antes de realizar otra acción.</p>`;
  if(o.status==="delivered")actions=`<p class="muted">Entregado: ${o.delivered_at?new Date(o.delivered_at).toLocaleString("es-CO"):"Fecha no disponible"}</p>`;
  return `<article class="orderCard"><div class="orderHead"><div><b>Pedido #${escapeHtml(o.order_number||o.id)}</b><div class="muted">${escapeHtml(o.customer_name||"")} · ${escapeHtml(o.customer_email||"")}</div></div><span class="statusPill ${statusClass}">${statusText}</span></div><div class="orderItems">${itemText||"Sin detalle de productos"}<br><b>Teléfono:</b> ${escapeHtml(o.customer_phone||"—")} · <b>Plataforma:</b> ${escapeHtml(o.customer_platform||"—")}<br><b>Total:</b> ${total}<br><b>Creado:</b> ${o.created_at?new Date(o.created_at).toLocaleString("es-CO"):"—"}</div><div class="adminRow">${actions}</div></article>`;
 }
 async function confirmOrderPayment(orderId){
  if(!confirm("¿Verificaste el ingreso directamente en Nequi y quieres marcar este pedido como PAGADO?"))return;
  try{const headers=await adminHeaders();const response=await fetch(SUPABASE_URL+"/rest/v1/rpc/confirm_noxxa_payment",{method:"POST",headers,body:JSON.stringify({p_order_id:orderId})});const result=await response.json().catch(()=>false);if(!response.ok)throw new Error(result.message||result.error||"No se pudo confirmar el pago.");if(result!==true)throw new Error("El pedido no estaba pendiente o ya fue actualizado.");alert("Pago confirmado. Ahora puedes preparar la entrega.");await loadOrders()}catch(error){alert("Error: "+error.message)}
+}
+async function sendOrderDelivery(orderId){
+ const emailEl=document.getElementById(`delivery-email-${orderId}`),passwordEl=document.getElementById(`delivery-password-${orderId}`),twoFaEl=document.getElementById(`delivery-2fa-${orderId}`),button=document.getElementById(`deliver-btn-${orderId}`);
+ const accountEmail=emailEl?.value.trim(),accountPassword=passwordEl?.value,twoFactorCode=twoFaEl?.value.trim()||"";
+ if(!accountEmail||!accountPassword){alert("Escribe el correo y la contraseña de la cuenta que vas a entregar.");return}
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(accountEmail)){alert("El correo de la cuenta no parece válido.");return}
+ if(!confirm("¿Confirmas que estos datos pertenecen a la cuenta correcta y que quieres enviarlos al correo del comprador? Esta acción se bloquea después del primer intento."))return;
+ button.disabled=true;button.textContent="Enviando…";
+ try{
+  const headers=await adminHeaders();
+  const response=await fetch(SEND_DELIVERY_URL,{method:"POST",headers,body:JSON.stringify({orderId,deliveries:{accountEmail,accountPassword,twoFactorCode}})});
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(result.error||result.message||`Error ${response.status}`);
+  emailEl.value="";passwordEl.value="";twoFaEl.value="";
+  alert("Entrega enviada. El pedido se marcará como ENTREGADO.");
+  await loadOrders();
+ }catch(error){
+  alert("No se pudo completar la entrega: "+error.message+". Si el pedido aparece como 'Entrega en proceso', no vuelvas a enviarlo; revisa primero si el correo llegó.");
+  await loadOrders();
+ }finally{const b=document.getElementById(`deliver-btn-${orderId}`);if(b){b.disabled=false;b.textContent="Enviar datos al correo del comprador"}}
 }
 function addProduct(){const name=document.getElementById("newName").value.trim(),platform=document.getElementById("newPlatform").value,price=Number(document.getElementById("newPrice").value),old=Number(document.getElementById("newOld").value);if(!name||!price||price<1){alert("Escribe nombre y precio válido.");return}products.unshift({id:"local-"+Date.now(),name,platforms:[platform],price,old,offer:old>price,glow:"#873cff"});render();document.getElementById("newName").value="";document.getElementById("newPrice").value="";document.getElementById("newOld").value="";alert("Juego agregado solo a la vista de este navegador. No se guardó en Supabase.")}
 function resetProducts(){alert("El catálogo se administra desde Supabase.")}
