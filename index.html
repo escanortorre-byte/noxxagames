@@ -388,7 +388,7 @@ function changeQty(key,n){cart[key]=(cart[key]||0)+n;if(cart[key]<=0)delete cart
 function openCart(){document.getElementById("drawerbg").classList.add("open")}
 function closeCart(){document.getElementById("drawerbg").classList.remove("open")}
 
-function checkoutWhatsApp(){
+async function checkoutWhatsApp(){
  const entries=Object.entries(cart).filter(([key,q])=>q>0&&products.some(p=>p.id==parseCartKey(key).id));
  if(!entries.length){alert("Agrega al menos un juego al carrito.");return}
  const name=document.getElementById("customerName").value.trim();
@@ -397,17 +397,88 @@ function checkoutWhatsApp(){
  const platform=document.getElementById("customerPlatform").value;
  if(!name||!phone||!email||!platform){alert("Completa tu nombre, teléfono, correo electrónico y consola.");return}
  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){alert("Escribe un correo electrónico válido.");return}
+
  let subtotal=0,hasUnpriced=false;
- const lines=entries.map(([key,q])=>{
-   const {id,platform:chosenPlatform,license}=parseCartKey(key),p=products.find(x=>String(x.id)===String(id)),price=cartUnitPrice(p,chosenPlatform,license);
-   if(price!==null)subtotal+=price*q;else hasUnpriced=true;
-   return `• ${p.name} — ${chosenPlatform}${license?" / Licencia "+license:""} x${q} — ${price!==null?money(price*q):"precio por confirmar"}`;
+ const items=entries.map(([key,q])=>{
+  const {id,platform:chosenPlatform,license}=parseCartKey(key);
+  const p=products.find(x=>String(x.id)===String(id));
+  const price=cartUnitPrice(p,chosenPlatform,license);
+  if(price!==null)subtotal+=price*q;else hasUnpriced=true;
+  return {
+   name:p.name,
+   platform:chosenPlatform,
+   license:license||"No especificada",
+   quantity:q,
+   price:price!==null?money(price*q):"Precio por confirmar"
+  };
  });
  const discount=couponApplied?Math.round(subtotal*0.15):0;
  const total=subtotal-discount;
  const totalText=hasUnpriced?"Pendiente de cotización":money(total);
- const msg=`Hola NOXXA GAMES. Quiero realizar este pedido y pagar por Nequi:\\n\\n${lines.join("\\n")}\\n\\nSubtotal calculado: ${hasUnpriced?"Pendiente de cotización":money(subtotal)}\\nCupón: ${couponApplied?"NOXXAMERRY (solicito validar 15%)":"No aplicado"}\\nDescuento calculado: ${hasUnpriced?"Pendiente de validación":money(discount)}\\nTotal: ${totalText}\\n\\nNombre: ${name}\\nContacto: ${phone}\\nConsola indicada en el formulario: ${platform}\\n\\nPor favor confirmen disponibilidad y total exacto. Después de su confirmación realizaré el pago por Nequi y enviaré el comprobante.`;
- window.open(`https://wa.me/${WA_NUMBER}?text=${encodeURIComponent(msg+"\nCorreo electrónico: "+email)}`,"_blank");
+ const subtotalText=hasUnpriced?"Pendiente de cotización":money(subtotal);
+ const discountText=hasUnpriced?"Pendiente de validación":money(discount);
+ const lines=items.map(i=>`• ${i.name} — ${i.platform}${i.license&&i.license!=="No especificada"?" / Licencia "+i.license:""} x${i.quantity} — ${i.price}`);
+ const msg=`Hola NOXXA GAMES. Quiero realizar este pedido y pagar por Nequi:
+
+${lines.join("\n")}
+
+Subtotal calculado: ${subtotalText}
+Cupón: ${couponApplied?"NOXXAMERRY (solicito validar 15%)":"No aplicado"}
+Descuento calculado: ${discountText}
+Total: ${totalText}
+
+Nombre: ${name}
+Contacto: ${phone}
+Consola indicada en el formulario: ${platform}
+Correo electrónico: ${email}
+
+Estado: PEDIDO RECIBIDO – PENDIENTE DE VERIFICACIÓN. Por favor confirmen disponibilidad y total exacto. No realizaré el pago hasta recibir confirmación. El pago se verificará directamente en Nequi antes de confirmar la compra o entregar el juego.`;
+
+ // WhatsApp se abre directamente desde el clic para evitar que el navegador bloquee la ventana.
+ const whatsappUrl=`https://wa.me/${WA_NUMBER}?text=${encodeURIComponent(msg)}`;
+ window.open(whatsappUrl,"_blank");
+
+ const button=document.querySelector(".orderButton");
+ if(button){button.disabled=true;button.textContent="Enviando resumen por correo…";}
+ let status=document.getElementById("orderEmailStatus");
+ if(!status){
+  status=document.createElement("p");
+  status.id="orderEmailStatus";
+  status.className="muted";
+  status.setAttribute("aria-live","polite");
+  if(button)button.insertAdjacentElement("afterend",status);
+ }
+ status.textContent="WhatsApp se abrió. Enviando el resumen del pedido a tu correo…";
+
+ try{
+  const response=await fetch(SUPABASE_URL+"/functions/v1/send-order-email",{
+   method:"POST",
+   headers:{
+    "Content-Type":"application/json",
+    "apikey":SUPABASE_ANON_KEY,
+    "Authorization":"Bearer "+SUPABASE_ANON_KEY
+   },
+   body:JSON.stringify({
+    name,email,phone,platform,items,
+    subtotal:subtotalText,
+    discount:discountText,
+    total:totalText,
+    coupon:couponApplied?"NOXXAMERRY":"Ninguno"
+   })
+  });
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok||result.success!==true){
+   throw new Error(result.error||("El servidor respondió "+response.status));
+  }
+  status.textContent="¡Pedido recibido! Enviamos el resumen a "+email+". Estado: Pendiente de verificación. Este correo no confirma el pago ni la entrega.";
+  alert("¡WhatsApp se abrió y el correo fue enviado! Revisa tu bandeja de entrada y spam.");
+ }catch(error){
+  console.error("Error enviando correo de pedido:",error);
+  status.textContent="WhatsApp se abrió, pero no se pudo enviar el correo. "+error.message;
+  alert("WhatsApp se abrió, pero el correo no pudo enviarse. No se ha confirmado el envío. Revisa la configuración e inténtalo de nuevo.");
+ }finally{
+  if(button){button.disabled=false;button.textContent="Enviar pedido y solicitar confirmación por WhatsApp";}
+ }
 }
 function contactWhatsApp(){window.open(`https://wa.me/${WA_NUMBER}?text=${encodeURIComponent("Hola NOXXA GAMES, quiero consultar por un juego.")}`,"_blank")}
 function copyPayment(value){
