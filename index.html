@@ -88,7 +88,7 @@
 </div>
 <button class="whatsapp orderButton" onclick="checkoutWhatsApp()">Enviar pedido y solicitar confirmación por WhatsApp</button>
 <p class="muted">No transfieras hasta recibir la confirmación del total y la disponibilidad.</p></div></aside></div>
-<div class="adminModal" id="adminModal"><div class="adminBox"><div class="drawhead"><h2>Panel de administración</h2><button class="x" onclick="closeAdmin()">✕</button></div><p class="muted">Catálogo conectado a Supabase. Los productos se consultan desde la base de datos.</p><label>Clave de acceso</label><input id="adminPin" type="password" placeholder="Clave (inicial: 1234)"><button class="primary" onclick="unlockAdmin()">Ingresar</button><div id="adminTools" hidden><hr style="border-color:#39234d"><h3>Administración del catálogo</h3><div class="notice">Importador Night Games conectado. Usa los precios en COP recibidos de Night Games y calcula el precio NOXXA al doble. Los productos se guardan directamente en Supabase.</div><div class="adminRow"><button class="x" onclick="previewNightGames()">Probar catálogo</button><button class="primary" id="importNightGamesBtn" onclick="importAllNightGames()">Importar miles de juegos</button></div><p id="nightImportStatus" class="muted" aria-live="polite">Listo para comprobar el catálogo público.</p><div id="nightImportLog" class="notice" hidden></div><h3>Agregar un juego (pendiente de conexión segura)</h3><label>Nombre</label><input id="newName" placeholder="Nombre del juego"><label>Plataforma</label><select id="newPlatform"><option>PS4</option><option>PS5</option><option>Xbox</option><option>PC</option></select><label>Precio en COP</label><input id="newPrice" type="number" placeholder="29900"><label>Precio anterior (opcional)</label><input id="newOld" type="number" placeholder="39900"><div class="adminRow"><button class="primary" onclick="addProduct()">Guardar juego</button><button class="x" onclick="resetProducts()">Restaurar demo</button></div><div class="notice">Importante: esta clave y los productos se guardan solo en tu navegador. Para administrar desde cualquier dispositivo necesitas una base de datos y autenticación en un servidor.</div></div></div></div>
+<div class="adminModal" id="adminModal"><div class="adminBox"><div class="drawhead"><h2>Panel de administración</h2><button class="x" onclick="closeAdmin()">✕</button></div><p class="muted">Acceso protegido con Supabase Authentication.</p><div id="adminLogin"><label for="adminEmail">Correo administrador</label><input id="adminEmail" type="email" value="escanortorre@gmail.com" autocomplete="username"><label for="adminPassword">Contraseña de Supabase</label><input id="adminPassword" type="password" placeholder="Tu contraseña" autocomplete="current-password"><button class="primary" id="adminLoginBtn" onclick="unlockAdmin()">Iniciar sesión</button><p id="adminLoginStatus" class="muted" aria-live="polite"></p></div><div id="adminTools" hidden><hr style="border-color:#39234d"><div class="adminRow"><p class="muted" id="adminSessionLabel">Sesión de administrador activa.</p><button class="x" onclick="logoutAdmin()">Cerrar sesión</button></div><h3>Administración del catálogo</h3><div class="notice">Importador Night Games conectado. Usa los precios en COP recibidos de Night Games y calcula el precio NOXXA al doble. Los productos se guardan directamente en Supabase.</div><div class="adminRow"><button class="x" onclick="previewNightGames()">Probar catálogo</button><button class="primary" id="importNightGamesBtn" onclick="importAllNightGames()">Importar juegos</button></div><p id="nightImportStatus" class="muted" aria-live="polite">Listo para comprobar el catálogo público.</p><div id="nightImportLog" class="notice" hidden></div><h3>Agregar un juego (pendiente de conexión segura)</h3><label>Nombre</label><input id="newName" placeholder="Nombre del juego"><label>Plataforma</label><select id="newPlatform"><option>PS4</option><option>PS5</option><option>Xbox</option><option>PC</option></select><label>Precio en COP</label><input id="newPrice" type="number" placeholder="29900"><label>Precio anterior (opcional)</label><input id="newOld" type="number" placeholder="39900"><div class="adminRow"><button class="primary" onclick="addProduct()">Guardar juego</button><button class="x" onclick="resetProducts()">Restaurar demo</button></div><div class="notice">La importación se autoriza en el servidor mediante la cuenta administradora. El formulario manual de juego todavía no guarda en Supabase.</div></div></div></div>
 
 <div class="licenseModal" id="licenseModal" onclick="if(event.target===this)closeLicenseModal()">
  <section class="licenseBox" role="dialog" aria-modal="true" aria-labelledby="licenseTitle">
@@ -111,6 +111,7 @@
  </section>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 const WA_NUMBER="573224532240";
 const PRIVATE_COUPON="NOXXAMERRY";
@@ -132,7 +133,10 @@ const initialProducts=[
 // Catálogo público de Supabase. Los permisos reales los controla RLS en Supabase.
 const SUPABASE_URL="https://gtbdekbqnujghunlvhya.supabase.co";
 const SUPABASE_ANON_KEY="sb_publishable_Hb3eKKH1HjUfSUC5llmzCw_cJ2W-6al";
-const SUPABASE_EDGE_JWT="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd0YmRla2JxbnVqZ2h1bmx2aHlhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcxMjg5MjgsImV4cCI6MjExMjcwNDkyOH0.if9kyyWUExC2l0WhaLbqLv8ccSdFtWe9le7oE7J4Sbc";
+const ADMIN_USER_ID="a68cbabf-26bc-4347-a06a-f5bc76bfaf28";
+const supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{
+ auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}
+});
 const NIGHT_IMPORT_URL=SUPABASE_URL+"/functions/v1/nightgames-import";
 let products=[];
 let cart=JSON.parse(localStorage.getItem("noxxaCart")||"{}");
@@ -174,7 +178,19 @@ async function loadSupabaseCatalog(){
 }
 
 async function callNightImporter(pageStart,pageEnd,dryRun){
- const response=await fetch(NIGHT_IMPORT_URL,{method:"POST",headers:{"Content-Type":"application/json","apikey":SUPABASE_EDGE_JWT,"Authorization":"Bearer "+SUPABASE_EDGE_JWT},body:JSON.stringify({pageStart,pageEnd,dryRun})});
+ const {data:{session},error:sessionError}=await supabaseClient.auth.getSession();
+ if(sessionError)throw new Error("No se pudo comprobar la sesión: "+sessionError.message);
+ if(!session||!session.access_token)throw new Error("Inicia sesión como administrador antes de usar el importador.");
+ if(session.user.id!==ADMIN_USER_ID)throw new Error("La cuenta conectada no es la administradora autorizada.");
+ const response=await fetch(NIGHT_IMPORT_URL,{
+  method:"POST",
+  headers:{
+   "Content-Type":"application/json",
+   "apikey":SUPABASE_ANON_KEY,
+   "Authorization":"Bearer "+session.access_token
+  },
+  body:JSON.stringify({pageStart,pageEnd,dryRun})
+ });
  const raw=await response.text();let data;try{data=JSON.parse(raw)}catch{throw new Error("Respuesta no válida del importador: "+raw.slice(0,180))}
  if(!response.ok)throw new Error(data.error||data.message||("Error "+response.status));return data;
 }
@@ -318,13 +334,47 @@ document.getElementById("search").addEventListener("input",render);
 document.getElementById("products").addEventListener("click",event=>{const button=event.target.closest("[data-product-id]");if(button)openLicenseModal(button.dataset.productId)});
 function openAdmin(){document.getElementById("adminModal").classList.add("open")}
 function closeAdmin(){document.getElementById("adminModal").classList.remove("open")}
-function unlockAdmin(){if(document.getElementById("adminPin").value==="1234"){document.getElementById("adminTools").hidden=false}else alert("Clave incorrecta.")}
+async function unlockAdmin(){
+ const email=document.getElementById("adminEmail").value.trim();
+ const password=document.getElementById("adminPassword").value;
+ const status=document.getElementById("adminLoginStatus");
+ const button=document.getElementById("adminLoginBtn");
+ if(!email||!password){status.textContent="Escribe el correo y la contraseña de Supabase.";return}
+ button.disabled=true;status.textContent="Verificando cuenta…";
+ try{
+  const {data,error}=await supabaseClient.auth.signInWithPassword({email,password});
+  if(error)throw error;
+  if(!data.user||data.user.id!==ADMIN_USER_ID){
+   await supabaseClient.auth.signOut();
+   throw new Error("Esta cuenta no tiene autorización de administrador.");
+  }
+  document.getElementById("adminPassword").value="";
+  await updateAdminAccess();
+ }catch(error){
+  status.textContent="No se pudo iniciar sesión: "+(error.message||"Error desconocido");
+ }finally{button.disabled=false}
+}
+async function updateAdminAccess(){
+ const {data,error}=await supabaseClient.auth.getSession();
+ if(error)throw error;
+ const session=data.session;
+ const isAdmin=!!(session&&session.user&&session.user.id===ADMIN_USER_ID);
+ document.getElementById("adminLogin").hidden=isAdmin;
+ document.getElementById("adminTools").hidden=!isAdmin;
+ if(!isAdmin&&session)await supabaseClient.auth.signOut();
+}
+async function logoutAdmin(){
+ await supabaseClient.auth.signOut();
+ document.getElementById("adminTools").hidden=true;
+ document.getElementById("adminLogin").hidden=false;
+ document.getElementById("adminLoginStatus").textContent="Sesión cerrada.";
+}
 function addProduct(){
  const name=document.getElementById("newName").value.trim(),platform=document.getElementById("newPlatform").value,price=Number(document.getElementById("newPrice").value),old=Number(document.getElementById("newOld").value);
  if(!name||!price||price<1){alert("Escribe un nombre y un precio válido.");return}
  products.unshift({id:Date.now(),name,platforms:[platform],price,old,offer:old>price,glow:"#873cff"});save();render();document.getElementById("newName").value="";document.getElementById("newPrice").value="";document.getElementById("newOld").value="";alert("Juego agregado en este navegador.");
 }
 function resetProducts(){alert("El catálogo ahora se administra desde Supabase. No se puede restaurar una demo local.")}
-document.getElementById("year").textContent=new Date().getFullYear();render();loadSupabaseCatalog();
+document.getElementById("year").textContent=new Date().getFullYear();render();loadSupabaseCatalog();updateAdminAccess().catch(error=>console.error("Error comprobando sesión administrativa:",error));
 </script>
 </body></html>
